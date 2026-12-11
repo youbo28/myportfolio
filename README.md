@@ -1,6 +1,6 @@
 # Razali Ayoub · Portfolio
 
-Personal portfolio of Razali Ayoub, full-stack developer (Java Spring Boot, Angular). Live at [ayoubrazali.site](https://ayoubrazali.site).
+Personal portfolio of Razali Ayoub, full-stack developer (Java Spring Boot, Angular). Live at [ayoubrazali.netlify.app](https://ayoubrazali.netlify.app).
 
 A single scrolling page with a 3D guide: a crescent moon at night and a sun by day, with floating hands and a mouth, that glides beside the section you are reading, points at things and talks in a speech bubble (in the first person).
 
