@@ -21,6 +21,10 @@ export interface GuideApi {
   dock(el: Element): void;
   /** Opening the chat: a full loop where it stands, a dive to the chat corner, a burst, then `done()`. */
   swoop(done: (burstAt?: { x: number; y: number }) => void): void;
+  /** Closing the chat: a burst, then a full loop where it sits, before it glides back to its place. */
+  swoopBack(): void;
+  /** Sparkles fly from `from` (screen px) into the outline of `rect`, or back from it when `inward`. */
+  swarm(from: { x: number; y: number }, rect: DOMRect, inward?: boolean): void;
   /**
    * Fly to the mouse for a few seconds, wave, and say `text` (e.g. "click me to chat").
    * With no mouse (phones) it waves and says it where it is. False if it couldn't (busy).
@@ -45,7 +49,7 @@ export function createGuide(host: GuideHost): GuideApi {
   let stopped = false;
   const canvas=$('#guide3d'), bubble=$('#bubble'), btext=$('#btext'), hit=$('#guide-hit');
   let renderer;
-  try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(e){canvas.hidden=true;bubble.hidden=true;hit.classList.add('static');return{relabel(){},switchTheme(){return false},react(){},hoverSay(){},hoverEnd(){},dock(){},swoop(d){d()},undock(){},nudge(){return false},talk(){},showArrow(){},destroy(){}}}
+  try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(e){canvas.hidden=true;bubble.hidden=true;hit.classList.add('static');return{relabel(){},switchTheme(){return false},react(){},hoverSay(){},hoverEnd(){},dock(){},swoop(d){d()},swoopBack(){},swarm(){},undock(){},nudge(){return false},talk(){},showArrow(){},destroy(){}}}
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.1;
   const scene=new THREE.Scene();
@@ -113,7 +117,22 @@ export function createGuide(host: GuideHost): GuideApi {
     vertexShader:`attribute float a;attribute float s;varying float vA;uniform float dpr;void main(){vA=a;gl_PointSize=s*dpr;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader:`uniform vec3 col;varying float vA;void main(){vec2 d=gl_PointCoord-.5;float r=length(d);float star=max(0.,1.-r*2.)+max(0.,.06-abs(d.x)*abs(d.y)*6.);gl_FragColor=vec4(col,vA*star);}`});
   scene.add(new THREE.Points(pg,pMat));
-  let pi=0;function emit(x,y,vx,vy,size,life){const p=parts[pi=(pi+1)%N];Object.assign(p,{x,y,vx,vy,s:size,life,max:life})}
+  let pi=0;function emit(x,y,vx,vy,size,life){const p=parts[pi=(pi+1)%N];Object.assign(p,{x,y,vx,vy,s:size,life,max:life,h:null})}
+  // swarm: sparkles fly between a point and the shape of a box (screen px), so the chat panel is drawn by them
+  // on opening (point -> box) and taken apart into the guide on closing (box -> point, inward)
+  function swarm(from,rect,inward){
+    if(RM)return;
+    const {left:l,top:t,width:w,height:h}=rect, per=2*(w+h), F={x:from.x-W/2,y:H/2-from.y};
+    for(let i=0;i<160;i++){
+      let sx,sy;
+      if(i%10<7){const d=Math.random()*per;   // mostly on the outline, so the shape reads; the rest inside
+        if(d<w){sx=l+d;sy=t}else if(d<w+h){sx=l+w;sy=t+d-w}else if(d<2*w+h){sx=l+w-(d-w-h);sy=t+h}else{sx=l;sy=t+h-(d-2*w-h)}}
+      else{sx=l+Math.random()*w;sy=t+Math.random()*h}
+      const P={x:sx-W/2,y:H/2-sy}, a=inward?P:F, b=inward?F:P, life=1+Math.random()*.35;
+      const p=parts[pi=(pi+1)%N];
+      Object.assign(p,{x:a.x,y:a.y,vx:0,vy:0,s:4+Math.random()*7,life,max:life,h:{tx:b.x,ty:b.y,k:5+Math.random()*4,delay:Math.random()*.12}});
+    }
+  }
   function burst(n=26){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,v=60+Math.random()*160;emit(cur.x,cur.y,Math.cos(a)*v,Math.sin(a)*v,5+Math.random()*9,.6+Math.random()*.7)}}
 
   /* ---------- character: two floating hands (no arms) and an expressive mouth ---------- */
@@ -295,8 +314,16 @@ export function createGuide(host: GuideHost): GuideApi {
     swoopFx={t:0,dur:2.2,a:{x:cur.x,y:cur.y},b:{x:rtl?W/2-m:-W/2+m,y:-H/2+m},r,side:rtl?1:-1,done};
     hoverEl=null;nudgeUntil=0;arrowUntil=0;bubble.style.visibility='hidden';
   }
+  function swoopBack(){
+    if(RM||hidden||trans||swoopFx)return;
+    burst(60);
+    const rtl=host.getLang()==='ar', r=Math.min(W*.18,H*.22,Math.max(120,cur.s*1.8));
+    swoopFx={t:0,dur:1.3,a:{x:cur.x,y:cur.y},r,side:rtl?-1:1,back:true,done(){}};
+  }
   // t is raw time 0..1: the loop takes the first 60%, the dive the rest, each eased on its own
+  // (swoopBack is a loop upward alone, starting from the bottom of the circle, over the whole time)
   function swoopPath(f,t){
+    if(f.back){const ang=-Math.PI/2+f.side*easeIO(t)*Math.PI*2;return{x:f.a.x+Math.cos(ang)*f.r,y:f.a.y+f.r+Math.sin(ang)*f.r}}
     if(t<.6){const ang=Math.PI/2-f.side*easeIO(t/.6)*Math.PI*2;return{x:f.a.x+Math.cos(ang)*f.r,y:f.a.y-f.r+Math.sin(ang)*f.r}}
     const k=easeIO((t-.6)/.4), c={x:f.a.x+f.side*W*.2,y:f.b.y}, q=(p,u,v)=>p*(1-k)*(1-k)+2*u*k*(1-k)+v*k*k;
     return{x:q(f.a.x,c.x,f.b.x),y:q(f.a.y,c.y,f.b.y)};
@@ -397,7 +424,7 @@ export function createGuide(host: GuideHost): GuideApi {
     }
     if(swoopFx){swoopFx.t=Math.min(1,swoopFx.t+dt/swoopFx.dur);const p=swoopPath(swoopFx,swoopFx.t);cur.x=p.x;cur.y=p.y;
       // the burst, and the point (screen px) the chat grows out of
-      if(swoopFx.t>=1){const done=swoopFx.done;swoopFx=null;burst(60);done({x:cur.x+W/2,y:H/2-cur.y})}}
+      if(swoopFx.t>=1){const done=swoopFx.done,back=swoopFx.back;swoopFx=null;if(!back)burst(60);done({x:cur.x+W/2,y:H/2-cur.y})}}
     anchor={x:tg.x,y:tg.y};
     cur.s=lerp(cur.s,tg.s,1-Math.exp(-dt*3));
     const vk=1-Math.exp(-dt*5); cur.vx=lerp(cur.vx,(cur.x-ox)/dt,vk); cur.vy=lerp(cur.vy,(cur.y-oy)/dt,vk);
@@ -458,7 +485,7 @@ export function createGuide(host: GuideHost): GuideApi {
     // particles
     pMat.uniforms.col.value.set(isMoon?0xF6E7B4:0xFFC24D);
     if(!RM&&!hidden&&(speed>120||Math.random()<.04*m.glow)){const spread=S*.4;emit(actor.position.x+(Math.random()-.5)*spread,actor.position.y+(Math.random()-.5)*spread,-cur.vx*.15+(Math.random()-.5)*20,-cur.vy*.15+(Math.random()-.5)*20+(moodName==='sleepy'?25:0),3+Math.random()*6,.8+Math.random()*.8)}
-    for(let i=0;i<N;i++){const p=parts[i];if(p.life>0){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.97;p.vy*=.97}const a=Math.max(0,p.life/p.max);pPos[i*3]=p.x;pPos[i*3+1]=p.y;pPos[i*3+2]=5;pA[i]=a*.9;pS[i]=p.s*(.4+a)}
+    for(let i=0;i<N;i++){const p=parts[i];if(p.life>0){p.life-=dt;if(p.h){if(p.h.delay>0)p.h.delay-=dt;else{const k=1-Math.exp(-dt*p.h.k);p.x+=(p.h.tx-p.x)*k;p.y+=(p.h.ty-p.y)*k}}else{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.97;p.vy*=.97}}const a=p.h?clamp(p.life/.35,0,1):Math.max(0,p.life/p.max);pPos[i*3]=p.x;pPos[i*3+1]=p.y;pPos[i*3+2]=5;pA[i]=a*.9;pS[i]=p.s*(.4+a)}
     pg.attributes.position.needsUpdate=pg.attributes.a.needsUpdate=pg.attributes.s.needsUpdate=true;
     renderer.render(scene,cam);
     // the chat button covers the whole guide (the crescent's lit side reaches well past its centre)
@@ -500,5 +527,5 @@ export function createGuide(host: GuideHost): GuideApi {
   }
   const safeLoop=()=>{try{loop()}catch(e){console.error(e)}};
   safeLoop();
-  return { relabel, switchTheme, react: reactSay, hoverSay, hoverEnd, dock, swoop, undock, nudge, talk, showArrow, destroy() { stopped = true; renderer.dispose(); } };
+  return { relabel, switchTheme, react: reactSay, hoverSay, hoverEnd, dock, swoop, swoopBack, swarm, undock, nudge, talk, showArrow, destroy() { stopped = true; renderer.dispose(); } };
 }

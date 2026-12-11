@@ -31,35 +31,48 @@ export class MascotComponent {
   private guide = inject(GuideService);
   private api?: GuideApi;
 
-  /** Opening the chat: the guide swoops to the corner first, then the panel appears. Closing is immediate. */
+  /** Opening the chat: the guide swoops to the corner first, then the panel takes shape. */
   openChat(): void {
     if (this.chat.open() || !this.api) { this.chat.toggle(); return; }
     this.api.swoop((at) => { this.burstAt = at; if (!this.chat.open()) this.chat.toggle(); });
   }
   private burstAt?: { x: number; y: number };
+  private readonly rm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /** The panel bursts out of the point where the guide just burst (a fade with reduced motion). */
+  /**
+   * Opening: the burst's sparkles fly out and draw the panel's outline, then the panel fills in where they
+   * landed (a fade with reduced motion).
+   */
   private grow(panel: Element): void {
-    const rm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const r = panel.getBoundingClientRect(), at = this.burstAt;
+    const at = this.burstAt;
     this.burstAt = undefined;
-    (panel as HTMLElement).style.transformOrigin = at
-      ? `${at.x - r.left}px ${at.y - r.top}px`
-      : getComputedStyle(panel).direction === 'rtl' ? '100% 100%' : '0% 100%';
-    panel.animate(
-      rm ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'scale(0)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
-      { duration: rm ? 200 : 550, easing: 'cubic-bezier(.2,1.35,.4,1)' },
-    );
+    if (this.rm() || !at || !this.api) { panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 }); return; }
+    this.api.swarm(at, panel.getBoundingClientRect());
+    panel.animate([{ opacity: 0, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0)' }],
+      { duration: 450, delay: 480, easing: 'ease-out', fill: 'backwards' });
+  }
+
+  /** Closing: the panel breaks into sparkles that fly back into the guide; the guide then swirls home. */
+  private shrink(): Promise<unknown> | undefined {
+    const panel = document.querySelector('.chat'), hit = document.getElementById('guide-hit');
+    if (this.rm() || !this.api || !panel || !hit) return undefined;
+    const h = hit.getBoundingClientRect();
+    this.api.swarm({ x: h.left + h.width / 2, y: h.top + h.height / 2 }, panel.getBoundingClientRect(), true);
+    return panel.animate([{ opacity: 1, filter: 'blur(0)' }, { opacity: 0, filter: 'blur(8px)' }],
+      { duration: 300, easing: 'ease-in', fill: 'forwards' }).finished.then(() => new Promise((r) => setTimeout(r, 350)));
   }
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.stopListening?.(); this.stopNudge?.(); this.api?.destroy(); });
 
+    this.chat.beforeClose = () => this.shrink();
     // The guide is the chat: while it's open, it flies to the panel and sits there.
+    let wasOpen = false;
     effect(() => {
       const open = this.chat.open();
       if (!this.api) return;
-      if (!open) { this.api.undock(); return; }
+      if (!open) { this.api.undock(); if (wasOpen) this.api.swoopBack(); wasOpen = false; return; }
+      wasOpen = true;
       const waitForPanel = () => {
         const panel = document.querySelector('.chat');
         if (panel) { this.api?.dock(panel); this.grow(panel); }
