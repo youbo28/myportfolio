@@ -14,10 +14,10 @@ import { ChatService } from '../chat/chat.service';
   selector: 'app-mascot',
   template: `
 <canvas id="guide3d" aria-hidden="true"></canvas>
-<button id="guide-hit" type="button" (click)="chat.toggle()" [attr.aria-label]="i18n.ui('chat.open')"
+<button id="guide-hit" type="button" (click)="openChat()" [attr.aria-label]="i18n.ui('chat.open')"
   [attr.aria-expanded]="chat.open()" aria-controls="chat-panel"></button>
 <!-- the bubble overlaps the guide's hit area, so a click on it opens the chat too (not the × button) -->
-<div id="bubble" role="status" aria-live="polite" style="cursor:pointer" (click)="$any($event.target).closest('#hide') || chat.toggle()"><span id="btext"></span><button id="hide" type="button" [attr.aria-label]="i18n.ui('guide.hide')">×</button></div>
+<div id="bubble" role="status" aria-live="polite" style="cursor:pointer" (click)="$any($event.target).closest('#hide') || openChat()"><span id="btext"></span><button id="hide" type="button" [attr.aria-label]="i18n.ui('guide.hide')">×</button></div>
 <button id="recall" type="button" hidden [attr.aria-label]="i18n.ui('guide.show')"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3a9 9 0 1 0 6.4 13.3A7.2 7.2 0 0 1 14.5 3Z" fill="currentColor"/></svg></button>
 <div id="chat-arrow" hidden aria-hidden="true"><span>{{ i18n.ui('chat.arrow') }}</span></div>
 <div id="horizon" aria-hidden="true"><div class="fill"></div></div>`,
@@ -31,6 +31,27 @@ export class MascotComponent {
   private guide = inject(GuideService);
   private api?: GuideApi;
 
+  /** Opening the chat: the guide swoops to the corner first, then the panel appears. Closing is immediate. */
+  openChat(): void {
+    if (this.chat.open() || !this.api) { this.chat.toggle(); return; }
+    this.api.swoop((at) => { this.burstAt = at; if (!this.chat.open()) this.chat.toggle(); });
+  }
+  private burstAt?: { x: number; y: number };
+
+  /** The panel bursts out of the point where the guide just burst (a fade with reduced motion). */
+  private grow(panel: Element): void {
+    const rm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const r = panel.getBoundingClientRect(), at = this.burstAt;
+    this.burstAt = undefined;
+    (panel as HTMLElement).style.transformOrigin = at
+      ? `${at.x - r.left}px ${at.y - r.top}px`
+      : getComputedStyle(panel).direction === 'rtl' ? '100% 100%' : '0% 100%';
+    panel.animate(
+      rm ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'scale(0)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
+      { duration: rm ? 200 : 550, easing: 'cubic-bezier(.2,1.35,.4,1)' },
+    );
+  }
+
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.stopListening?.(); this.stopNudge?.(); this.api?.destroy(); });
 
@@ -41,7 +62,7 @@ export class MascotComponent {
       if (!open) { this.api.undock(); return; }
       const waitForPanel = () => {
         const panel = document.querySelector('.chat');
-        if (panel) this.api?.dock(panel);
+        if (panel) { this.api?.dock(panel); this.grow(panel); }
         else if (this.chat.open()) requestAnimationFrame(waitForPanel);
       };
       waitForPanel();

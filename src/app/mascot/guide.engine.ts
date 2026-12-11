@@ -19,6 +19,8 @@ export interface GuideApi {
   hoverEnd(el: Element): void;
   /** Fly to `el` (the chat panel) and stay there, quiet, until undock(). */
   dock(el: Element): void;
+  /** Opening the chat: a full loop where it stands, a dive to the chat corner, a burst, then `done()`. */
+  swoop(done: (burstAt?: { x: number; y: number }) => void): void;
   /**
    * Fly to the mouse for a few seconds, wave, and say `text` (e.g. "click me to chat").
    * With no mouse (phones) it waves and says it where it is. False if it couldn't (busy).
@@ -43,7 +45,7 @@ export function createGuide(host: GuideHost): GuideApi {
   let stopped = false;
   const canvas=$('#guide3d'), bubble=$('#bubble'), btext=$('#btext'), hit=$('#guide-hit');
   let renderer;
-  try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(e){canvas.hidden=true;bubble.hidden=true;hit.classList.add('static');return{relabel(){},switchTheme(){return false},react(){},hoverSay(){},hoverEnd(){},dock(){},undock(){},nudge(){return false},talk(){},showArrow(){},destroy(){}}}
+  try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});}catch(e){canvas.hidden=true;bubble.hidden=true;hit.classList.add('static');return{relabel(){},switchTheme(){return false},react(){},hoverSay(){},hoverEnd(){},dock(){},swoop(d){d()},undock(){},nudge(){return false},talk(){},showArrow(){},destroy(){}}}
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.1;
   const scene=new THREE.Scene();
@@ -282,6 +284,23 @@ export function createGuide(host: GuideHost): GuideApi {
   function dock(el){dockEl=el;hoverEl=null;bubble.style.visibility='hidden'}
   function undock(){dockEl=null;bubble.style.visibility='';lastLine='';current=null}
   const docked=()=>!!dockEl&&document.contains(dockEl);
+  // swoop: opening the chat. A full loop where it stands, then a dive to the corner where the chat opens.
+  let swoopFx=null;
+  function swoop(done){
+    if(swoopFx)return;
+    if(RM||hidden||trans){done();return}
+    const rtl=host.getLang()==='ar', m=W<=860?40:60;
+    // a big, visible loop: at least 120px, larger for a large guide, but it must fit on screen
+    const r=Math.min(W*.18,H*.22,Math.max(120,cur.s*1.8));
+    swoopFx={t:0,dur:2.2,a:{x:cur.x,y:cur.y},b:{x:rtl?W/2-m:-W/2+m,y:-H/2+m},r,side:rtl?1:-1,done};
+    hoverEl=null;nudgeUntil=0;arrowUntil=0;bubble.style.visibility='hidden';
+  }
+  // t is raw time 0..1: the loop takes the first 60%, the dive the rest, each eased on its own
+  function swoopPath(f,t){
+    if(t<.6){const ang=Math.PI/2-f.side*easeIO(t/.6)*Math.PI*2;return{x:f.a.x+Math.cos(ang)*f.r,y:f.a.y-f.r+Math.sin(ang)*f.r}}
+    const k=easeIO((t-.6)/.4), c={x:f.a.x+f.side*W*.2,y:f.b.y}, q=(p,u,v)=>p*(1-k)*(1-k)+2*u*k*(1-k)+v*k*k;
+    return{x:q(f.a.x,c.x,f.b.x),y:q(f.a.y,c.y,f.b.y)};
+  }
   // the big "click here to chat" arrow pointing at the guide, now and then
   const arrow=$('#chat-arrow'); let arrowUntil=0;
   function showArrow(ms=7000){if(!hidden&&!docked())arrowUntil=performance.now()+ms}
@@ -376,6 +395,9 @@ export function createGuide(host: GuideHost): GuideApi {
       const step=Math.min(d, Math.min(MAXV, d*1.4)*dt);
       cur.x+=dx/d*step; cur.y+=dy/d*step;
     }
+    if(swoopFx){swoopFx.t=Math.min(1,swoopFx.t+dt/swoopFx.dur);const p=swoopPath(swoopFx,swoopFx.t);cur.x=p.x;cur.y=p.y;
+      // the burst, and the point (screen px) the chat grows out of
+      if(swoopFx.t>=1){const done=swoopFx.done;swoopFx=null;burst(60);done({x:cur.x+W/2,y:H/2-cur.y})}}
     anchor={x:tg.x,y:tg.y};
     cur.s=lerp(cur.s,tg.s,1-Math.exp(-dt*3));
     const vk=1-Math.exp(-dt*5); cur.vx=lerp(cur.vx,(cur.x-ox)/dt,vk); cur.vy=lerp(cur.vy,(cur.y-oy)/dt,vk);
@@ -478,5 +500,5 @@ export function createGuide(host: GuideHost): GuideApi {
   }
   const safeLoop=()=>{try{loop()}catch(e){console.error(e)}};
   safeLoop();
-  return { relabel, switchTheme, react: reactSay, hoverSay, hoverEnd, dock, undock, nudge, talk, showArrow, destroy() { stopped = true; renderer.dispose(); } };
+  return { relabel, switchTheme, react: reactSay, hoverSay, hoverEnd, dock, swoop, undock, nudge, talk, showArrow, destroy() { stopped = true; renderer.dispose(); } };
 }
